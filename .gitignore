@@ -52,3 +52,7 @@ logs/
 
 # OS
 Thumbs.db
+
+# Large binary data files (too large for GitHub)
+pokieticker.db.gz
+models.tar.gz
