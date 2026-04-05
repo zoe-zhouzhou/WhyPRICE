@@ -8,7 +8,9 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 
 from backend.database import get_conn
-from backend.polygon.client import fetch_ohlc, fetch_news, search_tickers
+from backend.polygon.client import fetch_news, search_tickers
+from backend.crypto.client import fetch_ohlc as crypto_fetch_ohlc, fetch_ticker_24h
+from backend.polygon.client import fetch_ohlc as stock_fetch_ohlc
 
 router = APIRouter()
 
@@ -16,6 +18,7 @@ router = APIRouter()
 class AddTickerRequest(BaseModel):
     symbol: str
     name: Optional[str] = None
+    asset_type: Optional[str] = "stock"
 
 
 @router.get("")
@@ -59,12 +62,13 @@ def get_ohlc(
     symbol: str,
     start: Optional[str] = None,
     end: Optional[str] = None,
+    timeframe: Optional[str] = "1d",
 ):
     """Get OHLC data for a symbol."""
     conn = get_conn()
 
-    query = "SELECT * FROM ohlc WHERE symbol = ?"
-    params: list = [symbol.upper()]
+    query = "SELECT * FROM ohlc WHERE symbol = ? AND timeframe = ?"
+    params: list = [symbol.upper(), timeframe or "1d"]
 
     if start:
         query += " AND date >= ?"
@@ -83,23 +87,42 @@ def get_ohlc(
     return [dict(r) for r in rows]
 
 
+@router.get("/{symbol}/ticker")
+def get_ticker(symbol: str):
+    """Get real-time price and 24h stats for a crypto asset."""
+    conn = get_conn()
+    ticker = conn.execute(
+        "SELECT asset_type FROM tickers WHERE symbol = ?", (symbol.upper(),)
+    ).fetchone()
+    conn.close()
+
+    if not ticker or ticker["asset_type"] != "crypto":
+        raise HTTPException(status_code=400, detail=f"{symbol} is not a crypto asset")
+
+    try:
+        return fetch_ticker_24h(symbol.upper())
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.post("")
 def add_ticker(req: AddTickerRequest, background_tasks: BackgroundTasks):
     """Add a new ticker and trigger background data fetch."""
     symbol = req.symbol.upper()
+    asset_type = req.asset_type or "stock"
     conn = get_conn()
     conn.execute(
-        "INSERT OR IGNORE INTO tickers (symbol, name) VALUES (?, ?)",
-        (symbol, req.name or symbol),
+        "INSERT OR IGNORE INTO tickers (symbol, name, asset_type) VALUES (?, ?, ?)",
+        (symbol, req.name or symbol, asset_type),
     )
     conn.commit()
     conn.close()
 
-    background_tasks.add_task(_fetch_ticker_data, symbol)
+    background_tasks.add_task(_fetch_ticker_data, symbol, asset_type)
     return {"symbol": symbol, "status": "added", "message": "Data fetch started in background"}
 
 
-def _fetch_ticker_data(symbol: str):
+def _fetch_ticker_data(symbol: str, asset_type: str = "stock"):
     """Background task to fetch OHLC and news for a ticker."""
     today = datetime.now(timezone.utc).date()
     start = (today - timedelta(days=2 * 366)).isoformat()
@@ -107,13 +130,16 @@ def _fetch_ticker_data(symbol: str):
 
     try:
         # Fetch OHLC
-        ohlc_rows = fetch_ohlc(symbol, start, end)
+        if asset_type == "crypto":
+            ohlc_rows = crypto_fetch_ohlc(symbol, "1d", start, end)
+        else:
+            ohlc_rows = stock_fetch_ohlc(symbol, start, end)
         conn = get_conn()
         for row in ohlc_rows:
             conn.execute(
                 """INSERT OR IGNORE INTO ohlc
-                   (symbol, date, open, high, low, close, volume, vwap, transactions)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (symbol, date, open, high, low, close, volume, vwap, transactions, timeframe)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     symbol,
                     row["date"],
@@ -124,6 +150,7 @@ def _fetch_ticker_data(symbol: str):
                     row["volume"],
                     row["vwap"],
                     row["transactions"],
+                    "1d",
                 ),
             )
         conn.execute(

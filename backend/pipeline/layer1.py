@@ -11,12 +11,8 @@ import json
 import re
 from typing import List, Dict, Any
 
-import anthropic
-
-from backend.config import settings
+from backend.pipeline.ai_client import chat as ai_chat
 from backend.database import get_conn
-
-MODEL = "claude-haiku-4-5-20251001"
 BATCH_SIZE = 50  # articles per API call
 MAX_OUTPUT_TOKENS = 4096  # enough for 50 articles (~70 tokens each)
 
@@ -46,6 +42,14 @@ TICKER_KEYWORDS: Dict[str, List[str]] = {
              "instagram", "whatsapp", "threads", "oculus", "quest"],
     "AMD":  ["amd", "advanced micro", "lisa su", "radeon", "ryzen",
              "epyc", "xilinx", "instinct"],
+    "BTC":  ["bitcoin", "btc", "satoshi", "crypto", "cryptocurrency",
+             "blockchain", "halving", "lightning network",
+             "coinbase", "binance", "kraken", "bybit",
+             "grayscale", "blackrock btc", "spot etf", "bitcoin etf",
+             "on-chain", "onchain", "hash rate", "hashrate",
+             "miners", "mining", "mempool", "usdt", "tether",
+             "michael saylor", "microstrategy", "saylor",
+             "bitcoin reserve", "strategic reserve"],
 }
 
 # Minimum description length to trigger extraction (shorter ones sent in full)
@@ -106,10 +110,10 @@ def _build_batch_prompt(symbol: str, articles: List[Dict[str, Any]]) -> str:
 
 Format: [{{"i":0,"r":"y"|"n","s":"+"|"-"|"0","e":"summary","u":"up reason","d":"down reason"}}]
 r: "y" = article specifically discusses {symbol}, "n" = irrelevant/brief mention
-s: "+" positive, "-" negative, "0" neutral
+s: "+" bullish/positive, "-" bearish/negative, "0" neutral
 e: 10-word summary of what happened (empty if irrelevant)
-u: why this could push {symbol} stock UP, e.g. "strong earnings beat expectations" (empty if none or irrelevant)
-d: why this could push {symbol} stock DOWN, e.g. "antitrust lawsuit threatens App Store revenue" (empty if none or irrelevant)
+u: why this could push {symbol} price UP, e.g. "ETF approval drives institutional inflows" (empty if none or irrelevant)
+d: why this could push {symbol} price DOWN, e.g. "regulatory crackdown reduces market liquidity" (empty if none or irrelevant)
 JSON:"""
 
 
@@ -131,11 +135,15 @@ def get_pending_articles(symbol: str, limit: int = 10000) -> List[Dict[str, Any]
     return [dict(r) for r in rows]
 
 
+def _call_claude(prompt: str) -> str:
+    """Call AI via OpenRouter with free-model fallback."""
+    return ai_chat(prompt, max_tokens=MAX_OUTPUT_TOKENS)
+
+
 def process_batch_group(
     symbol: str, articles: List[Dict[str, Any]]
 ) -> Dict[str, int]:
     """Process a group of up to 50 articles in a single API call."""
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     conn = get_conn()
 
     stats = {"processed": 0, "relevant": 0, "irrelevant": 0, "errors": 0}
@@ -143,13 +151,7 @@ def process_batch_group(
     prompt = _build_batch_prompt(symbol, articles)
 
     try:
-        message = client.messages.create(
-            model=MODEL,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-
-        text = message.content[0].text if message.content else "[]"
+        text = _call_claude(prompt)
 
         # Parse JSON array
         start = text.find("[")
@@ -194,7 +196,7 @@ def process_batch_group(
             else:
                 stats["irrelevant"] += 1
 
-    except (json.JSONDecodeError, KeyError, anthropic.APIError) as e:
+    except (json.JSONDecodeError, KeyError, Exception) as e:
         stats["errors"] = len(articles)
         print(f"Batch error for {symbol}: {e}")
 
@@ -237,7 +239,8 @@ def run_layer1(symbol: str, max_articles: int = 10000) -> Dict[str, Any]:
 
 def submit_batch_api(symbol: str, articles: List[Dict[str, Any]]) -> str:
     """Submit to Anthropic Batch API for async processing."""
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    import anthropic  # Anthropic-specific; not available via OpenRouter
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url="https://api.anthropic.com")
 
     requests = []
     for i in range(0, len(articles), BATCH_SIZE):
@@ -271,7 +274,8 @@ def submit_batch_api(symbol: str, articles: List[Dict[str, Any]]) -> str:
 
 def check_batch_status(batch_id: str) -> Dict[str, Any]:
     """Check the status of a batch job."""
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    import anthropic  # Anthropic-specific; not available via OpenRouter
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url="https://api.anthropic.com")
     batch = client.messages.batches.retrieve(batch_id)
 
     conn = get_conn()
@@ -297,7 +301,8 @@ def check_batch_status(batch_id: str) -> Dict[str, Any]:
 
 def collect_batch_results(batch_id: str) -> Dict[str, int]:
     """Collect results from a completed batch API job."""
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    import anthropic  # Anthropic-specific; not available via OpenRouter
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url="https://api.anthropic.com")
     conn = get_conn()
 
     stats = {"processed": 0, "relevant": 0, "irrelevant": 0, "errors": 0}

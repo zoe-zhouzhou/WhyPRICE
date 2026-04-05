@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS tickers (
     symbol        TEXT PRIMARY KEY,
     name          TEXT,
     sector        TEXT,
+    asset_type    TEXT DEFAULT 'stock',
     last_ohlc_fetch   TEXT,
     last_news_fetch   TEXT
 );
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS ohlc (
     volume        REAL,
     vwap          REAL,
     transactions  INTEGER,
+    timeframe     TEXT DEFAULT '1d',
     PRIMARY KEY (symbol, date)
 );
 
@@ -105,6 +107,15 @@ CREATE TABLE IF NOT EXISTS batch_request_map (
     article_ids   TEXT NOT NULL,
     PRIMARY KEY (batch_id, custom_id)
 );
+
+CREATE TABLE IF NOT EXISTS layer3_results (
+    symbol          TEXT NOT NULL PRIMARY KEY,
+    summary         TEXT,
+    forward_events  TEXT,
+    key_topics      TEXT,
+    impact_news     TEXT,
+    generated_at    TEXT NOT NULL
+);
 """
 
 
@@ -116,9 +127,40 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _migrate(conn: sqlite3.Connection):
+    """Apply schema migrations for existing databases."""
+    # Add asset_type column to tickers if missing
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tickers)").fetchall()}
+    if "asset_type" not in cols:
+        conn.execute("ALTER TABLE tickers ADD COLUMN asset_type TEXT DEFAULT 'stock'")
+
+    # Add timeframe column to ohlc if missing
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ohlc)").fetchall()}
+    if "timeframe" not in cols:
+        conn.execute("ALTER TABLE ohlc ADD COLUMN timeframe TEXT DEFAULT '1d'")
+
+    # Add image_url column to news_raw if missing
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(news_raw)").fetchall()}
+    if "image_url" not in cols:
+        conn.execute("ALTER TABLE news_raw ADD COLUMN image_url TEXT")
+
+    conn.commit()
+
+
+def _seed(conn: sqlite3.Connection):
+    """Pre-seed required records."""
+    conn.execute(
+        """INSERT OR IGNORE INTO tickers (symbol, name, asset_type)
+           VALUES ('BTC', 'Bitcoin', 'crypto')"""
+    )
+    conn.commit()
+
+
 def init_db():
     conn = get_conn()
     conn.executescript(SCHEMA)
+    _migrate(conn)
+    _seed(conn)
     conn.close()
     print(f"Database initialized at {settings.database_path}")
 

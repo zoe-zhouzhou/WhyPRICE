@@ -1,20 +1,27 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 
-interface Ticker {
+interface ActiveTicker {
+  symbol: string;
+  asset_type?: string;
+}
+
+interface SearchTicker {
   symbol: string;
   name: string;
   sector?: string;
+  asset_type?: string;
 }
 
 interface Props {
-  activeTickers: string[];
+  activeTickers: ActiveTicker[];
   selectedSymbol: string;
   onSelect: (symbol: string) => void;
-  onAdd: (symbol: string) => void;
+  onAdd: (ticker: ActiveTicker) => void;
 }
 
 const GROUPS: Record<string, string[]> = {
+  'Crypto': ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOGE', 'AVAX'],
   'Tech': ['AAPL', 'MSFT', 'GOOGL', 'GOOG', 'META', 'AMZN', 'CRM', 'ORCL', 'IBM', 'CSCO', 'NOW', 'WDAY', 'SNOW', 'DELL', 'ADBE'],
   'AI / Chip': ['NVDA', 'AMD', 'TSM', 'AVGO', 'INTC', 'QCOM', 'ARM', 'AMAT', 'LRCX', 'MU', 'MRVL', 'SMCI', 'CRWV', 'TXN', 'ASML'],
   'AI Software': ['AI', 'SOUN', 'SOUNW', 'CRWD', 'ANET', 'IDCC'],
@@ -29,9 +36,15 @@ const GROUPS: Record<string, string[]> = {
   'Other': ['BA', 'UBER', 'GME', 'AMC', 'MULN', 'SQ', 'FB', 'AMJB', 'GLD', 'XLU', 'XLY', 'DIDI'],
 };
 
+function AssetBadge({ assetType }: { assetType?: string }) {
+  if (assetType === 'crypto') return <span className="ticker-type-badge badge-crypto">CRYPTO</span>;
+  if (assetType === 'commodity') return <span className="ticker-type-badge badge-commodity">CMDTY</span>;
+  return null;
+}
+
 export default function StockSelector({ activeTickers, selectedSymbol, onSelect, onAdd }: Props) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Ticker[]>([]);
+  const [results, setResults] = useState<SearchTicker[]>([]);
   const [showSearch, setShowSearch] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -70,12 +83,12 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
     }, 300);
   }
 
-  function handlePick(ticker: Ticker) {
+  function handlePick(ticker: SearchTicker) {
     setQuery('');
     setShowSearch(false);
     setShowPanel(false);
-    if (!activeTickers.includes(ticker.symbol)) {
-      onAdd(ticker.symbol);
+    if (!activeTickers.some((t) => t.symbol === ticker.symbol)) {
+      onAdd({ symbol: ticker.symbol, asset_type: ticker.asset_type });
     }
     onSelect(ticker.symbol);
   }
@@ -85,17 +98,23 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
     onSelect(sym);
   }
 
+  // Build lookup maps
+  const activeSymbolSet = new Set(activeTickers.map((t) => t.symbol));
+  const assetTypeMap = new Map(activeTickers.map((t) => [t.symbol, t.asset_type]));
+
   // Build groups filtered to only tickers that exist in our data
-  const activeSet = new Set(activeTickers);
   const renderedGroups = Object.entries(GROUPS)
     .map(([label, symbols]) => ({
       label,
-      symbols: symbols.filter((s) => activeSet.has(s)),
+      symbols: symbols.filter((s) => activeSymbolSet.has(s)),
     }))
     .filter((g) => g.symbols.length > 0);
 
   const assigned = new Set(renderedGroups.flatMap((g) => g.symbols));
-  const ungrouped = activeTickers.filter((s) => !assigned.has(s)).sort();
+  const ungrouped = activeTickers
+    .filter((t) => !assigned.has(t.symbol))
+    .map((t) => t.symbol)
+    .sort();
   if (ungrouped.length > 0) {
     const otherGroup = renderedGroups.find((g) => g.label === 'Other');
     if (otherGroup) {
@@ -104,6 +123,8 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
       renderedGroups.push({ label: 'Other', symbols: ungrouped });
     }
   }
+
+  const selectedAssetType = assetTypeMap.get(selectedSymbol);
 
   return (
     <div className="stock-selector">
@@ -114,6 +135,7 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
           onClick={() => setShowPanel((v) => !v)}
         >
           <span className="ticker-current-symbol">{selectedSymbol || '---'}</span>
+          {selectedAssetType && <AssetBadge assetType={selectedAssetType} />}
           <span className={`ticker-arrow ${showPanel ? 'open' : ''}`}>&#9662;</span>
         </button>
 
@@ -130,6 +152,9 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
                       onClick={() => handleSelectTicker(sym)}
                     >
                       {sym}
+                      {assetTypeMap.get(sym) === 'crypto' && (
+                        <span className="ticker-item-dot-crypto" />
+                      )}
                     </button>
                   ))}
                 </div>
@@ -143,7 +168,7 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
       <div className="search-wrapper" ref={searchRef}>
         <input
           type="text"
-          placeholder="Search..."
+          placeholder="Search assets..."
           value={query}
           onChange={(e) => handleSearch(e.target.value)}
           onFocus={() => results.length > 0 && setShowSearch(true)}
@@ -152,7 +177,9 @@ export default function StockSelector({ activeTickers, selectedSymbol, onSelect,
           <ul className="search-dropdown">
             {results.map((t) => (
               <li key={t.symbol} onClick={() => handlePick(t)}>
-                <strong>{t.symbol}</strong> <span>{t.name}</span>
+                <strong>{t.symbol}</strong>
+                {t.asset_type === 'crypto' && <AssetBadge assetType={t.asset_type} />}
+                <span>{t.name}</span>
               </li>
             ))}
           </ul>

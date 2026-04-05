@@ -17,62 +17,42 @@ interface CategoriesResponse {
 
 interface Props {
   symbol: string;
+  date: string | null;
   activeCategory: string | null;
   onCategoryChange: (category: string | null, articleIds: string[], color?: string) => void;
 }
 
 const CATEGORY_META: Record<string, { icon: string; zh: string; color: string }> = {
-  market:       { icon: '📈', zh: 'Market Impact',       color: '#667eea' },
-  policy:       { icon: '🏛️', zh: 'Policy Impact',       color: '#f59e0b' },
-  earnings:     { icon: '💰', zh: 'Earnings',            color: '#10b981' },
-  product_tech: { icon: '🚀', zh: 'Product & Tech',      color: '#8b5cf6' },
-  competition:  { icon: '⚔️',  zh: 'Competition',         color: '#ef4444' },
-  management:   { icon: '👤', zh: 'Management Change',   color: '#06b6d4' },
+  // Crypto (BTC) categories
+  regulation:    { icon: '🏛️', zh: 'Regulation',     color: '#f59e0b' },
+  institutional: { icon: '🏦', zh: 'Institutional',   color: '#667eea' },
+  macro:         { icon: '🌍', zh: 'Macro',            color: '#8b5cf6' },
+  onchain:       { icon: '⛓️', zh: 'On-Chain',         color: '#10b981' },
+  exchange:      { icon: '🔄', zh: 'Exchange',         color: '#06b6d4' },
+  sentiment:     { icon: '📊', zh: 'Sentiment',        color: '#ef4444' },
+  // Stock categories (kept for backward compatibility)
+  market:        { icon: '📈', zh: 'Market Impact',   color: '#667eea' },
+  policy:        { icon: '🏛️', zh: 'Policy Impact',   color: '#f59e0b' },
+  earnings:      { icon: '💰', zh: 'Earnings',         color: '#10b981' },
+  product_tech:  { icon: '🚀', zh: 'Product & Tech',  color: '#8b5cf6' },
+  competition:   { icon: '⚔️',  zh: 'Competition',    color: '#ef4444' },
+  management:    { icon: '👤', zh: 'Management',       color: '#06b6d4' },
 };
 
-type SentimentFilter = 'all' | 'positive' | 'negative';
-
-export default function NewsCategoryPanel({ symbol, activeCategory, onCategoryChange }: Props) {
+export default function NewsCategoryPanel({ symbol, date, activeCategory, onCategoryChange }: Props) {
   const [categories, setCategories] = useState<Record<string, CategoryInfo>>({});
-  const [sentimentFilter, setSentimentFilter] = useState<SentimentFilter>('all');
 
   useEffect(() => {
-    if (!symbol) return;
+    setCategories({});          // clear stale data immediately on date/symbol change
+    if (!symbol || !date) return;
     axios
-      .get<CategoriesResponse>(`/api/news/${symbol}/categories`)
+      .get<CategoriesResponse>(`/api/news/${symbol}/categories?date=${date}`)
       .then((res) => setCategories(res.data.categories))
-      .catch(() => setCategories({}));
-  }, [symbol]);
+      .catch(() => {});
+  }, [symbol, date]);
 
-  // Reset sentiment sub-filter when category changes
-  useEffect(() => {
-    setSentimentFilter('all');
-  }, [activeCategory]);
-
-  const keys = Object.keys(categories).filter((k) => categories[k].count > 0);
+  const keys = Object.keys(categories);
   if (keys.length === 0) return null;
-
-  function handleSentimentClick(filter: SentimentFilter) {
-    if (!activeCategory) return;
-    const cat = categories[activeCategory];
-    const meta = CATEGORY_META[activeCategory] || { color: '#667eea' };
-    setSentimentFilter(filter);
-    let ids: string[];
-    let color: string;
-    if (filter === 'positive') {
-      ids = cat.positive_ids;
-      color = '#00e676';
-    } else if (filter === 'negative') {
-      ids = cat.negative_ids;
-      color = '#ff5252';
-    } else {
-      ids = cat.article_ids;
-      color = meta.color;
-    }
-    onCategoryChange(activeCategory, ids, color);
-  }
-
-  const activeCat = activeCategory ? categories[activeCategory] : null;
 
   return (
     <div className="news-category-wrap">
@@ -94,7 +74,6 @@ export default function NewsCategoryPanel({ symbol, activeCategory, onCategoryCh
                 if (isActive) {
                   onCategoryChange(null, []);
                 } else {
-                  setSentimentFilter('all');
                   onCategoryChange(key, cat.article_ids, meta.color);
                 }
               }}
@@ -102,36 +81,12 @@ export default function NewsCategoryPanel({ symbol, activeCategory, onCategoryCh
               <span className="category-tag-icon">{meta.icon}</span>
               <div className="category-tag-body">
                 <span className="category-tag-label">{meta.zh}</span>
-                <span className="category-tag-count">{cat.count} {'articles'}</span>
+                <span className="category-tag-count">{cat.count} articles</span>
               </div>
             </button>
           );
         })}
       </div>
-
-      {/* Sentiment sub-filter row — only shown when a category is active */}
-      {activeCat && (
-        <div className="sentiment-sub-bar">
-          <button
-            className={`sentiment-sub-btn ${sentimentFilter === 'all' ? 'sentiment-sub-active' : ''}`}
-            onClick={() => handleSentimentClick('all')}
-          >
-            {'All'} <span className="sentiment-sub-count">{activeCat.count}</span>
-          </button>
-          <button
-            className={`sentiment-sub-btn sentiment-sub-up ${sentimentFilter === 'positive' ? 'sentiment-sub-active' : ''}`}
-            onClick={() => handleSentimentClick('positive')}
-          >
-            {'▲ Bullish'} <span className="sentiment-sub-count">{activeCat.positive_ids.length}</span>
-          </button>
-          <button
-            className={`sentiment-sub-btn sentiment-sub-down ${sentimentFilter === 'negative' ? 'sentiment-sub-active' : ''}`}
-            onClick={() => handleSentimentClick('negative')}
-          >
-            {'▼ Bearish'} <span className="sentiment-sub-count">{activeCat.negative_ids.length}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }

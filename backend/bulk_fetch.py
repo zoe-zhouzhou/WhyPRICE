@@ -11,7 +11,10 @@ from datetime import datetime, timedelta, timezone
 
 from backend.config import settings
 from backend.database import get_conn
-from backend.polygon.client import fetch_ohlc, fetch_news, http_get, BASE
+from backend.polygon.client import fetch_news, http_get, BASE
+from backend.crypto.client import fetch_ohlc as crypto_fetch_ohlc
+from backend.crypto.news import fetch_btc_news
+from backend.polygon.client import fetch_ohlc as stock_fetch_ohlc
 from backend.pipeline.alignment import align_news_for_symbol
 from backend.pipeline.layer0 import run_layer0
 
@@ -54,11 +57,26 @@ def fetch_ticker_name(symbol: str) -> str:
         return ""
 
 
+def _get_asset_type(symbol: str) -> str:
+    """Look up asset_type from DB."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT asset_type FROM tickers WHERE symbol = ?", (symbol,)
+    ).fetchone()
+    conn.close()
+    return row["asset_type"] if row else "stock"
+
+
 def fetch_and_store_ohlc(symbol: str) -> int:
     """Fetch OHLC data and store in database. Returns row count."""
-    rate_limit()
+    asset_type = _get_asset_type(symbol)
+
     try:
-        rows = fetch_ohlc(symbol, START, END)
+        if asset_type == "crypto":
+            rows = crypto_fetch_ohlc(symbol, "1d", START, END)
+        else:
+            rate_limit()
+            rows = stock_fetch_ohlc(symbol, START, END)
     except Exception as e:
         print(f"  OHLC error for {symbol}: {e}")
         return 0
@@ -70,10 +88,10 @@ def fetch_and_store_ohlc(symbol: str) -> int:
     for row in rows:
         conn.execute(
             """INSERT OR IGNORE INTO ohlc
-               (symbol, date, open, high, low, close, volume, vwap, transactions)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               (symbol, date, open, high, low, close, volume, vwap, transactions, timeframe)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (symbol, row["date"], row["open"], row["high"], row["low"],
-             row["close"], row["volume"], row["vwap"], row["transactions"]),
+             row["close"], row["volume"], row["vwap"], row["transactions"], "1d"),
         )
     conn.execute(
         "UPDATE tickers SET last_ohlc_fetch = ? WHERE symbol = ?",
@@ -86,56 +104,61 @@ def fetch_and_store_ohlc(symbol: str) -> int:
 
 def fetch_and_store_news(symbol: str) -> int:
     """Fetch news and store in database. Returns article count."""
-    all_articles = []
-    seen_ids = set()
-    url = f"{BASE}/v2/reference/news"
-    params = {
-        "ticker": symbol,
-        "published_utc.gte": START,
-        "published_utc.lte": END,
-        "limit": 50,
-        "order": "asc",
-    }
-    next_url = None
-    pages = 0
+    asset_type = _get_asset_type(symbol)
 
-    while True:
-        rate_limit()
-        try:
-            resp = http_get(next_url or url, params=None if next_url else params)
-        except Exception as e:
-            print(f"  News error for {symbol} (page {pages}): {e}")
-            break
+    if asset_type == "crypto":
+        all_articles = fetch_btc_news(start=START, end=END)
+    else:
+        all_articles = []
+        seen_ids: set = set()
+        url = f"{BASE}/v2/reference/news"
+        params = {
+            "ticker": symbol,
+            "published_utc.gte": START,
+            "published_utc.lte": END,
+            "limit": 50,
+            "order": "asc",
+        }
+        next_url = None
+        pages = 0
 
-        data = resp.json()
-        results = data.get("results") or []
-        if not results:
-            break
+        while True:
+            rate_limit()
+            try:
+                resp = http_get(next_url or url, params=None if next_url else params)
+            except Exception as e:
+                print(f"  News error for {symbol} (page {pages}): {e}")
+                break
 
-        for r in results:
-            rid = r.get("id")
-            if rid and rid in seen_ids:
-                continue
-            article = {
-                "id": rid,
-                "publisher": (r.get("publisher") or {}).get("name"),
-                "title": r.get("title"),
-                "author": r.get("author"),
-                "published_utc": r.get("published_utc"),
-                "amp_url": r.get("amp_url"),
-                "article_url": r.get("article_url"),
-                "tickers": r.get("tickers"),
-                "description": r.get("description"),
-                "insights": r.get("insights"),
-            }
-            all_articles.append(article)
-            if rid:
-                seen_ids.add(rid)
+            data = resp.json()
+            results = data.get("results") or []
+            if not results:
+                break
 
-        next_url = data.get("next_url")
-        pages += 1
-        if not next_url:
-            break
+            for r in results:
+                rid = r.get("id")
+                if rid and rid in seen_ids:
+                    continue
+                article = {
+                    "id": rid,
+                    "publisher": (r.get("publisher") or {}).get("name"),
+                    "title": r.get("title"),
+                    "author": r.get("author"),
+                    "published_utc": r.get("published_utc"),
+                    "amp_url": r.get("amp_url"),
+                    "article_url": r.get("article_url"),
+                    "tickers": r.get("tickers"),
+                    "description": r.get("description"),
+                    "insights": r.get("insights"),
+                }
+                all_articles.append(article)
+                if rid:
+                    seen_ids.add(rid)
+
+            next_url = data.get("next_url")
+            pages += 1
+            if not next_url:
+                break
 
     if not all_articles:
         return 0
@@ -200,17 +223,22 @@ def main():
         ).fetchone()
         conn.close()
 
+        asset_type = _get_asset_type(symbol)
         if not name or not name["name"]:
-            company_name = fetch_ticker_name(symbol)
-            if company_name:
-                conn = get_conn()
-                conn.execute(
-                    "UPDATE tickers SET name = ? WHERE symbol = ?",
-                    (company_name, symbol),
-                )
-                conn.commit()
-                conn.close()
-                print(f"  Name: {company_name}")
+            if asset_type == "crypto":
+                # Crypto assets don't have Polygon reference names
+                pass
+            else:
+                company_name = fetch_ticker_name(symbol)
+                if company_name:
+                    conn = get_conn()
+                    conn.execute(
+                        "UPDATE tickers SET name = ? WHERE symbol = ?",
+                        (company_name, symbol),
+                    )
+                    conn.commit()
+                    conn.close()
+                    print(f"  Name: {company_name}")
 
         # Fetch OHLC
         ohlc_count = fetch_and_store_ohlc(symbol)

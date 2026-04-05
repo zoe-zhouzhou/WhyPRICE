@@ -22,14 +22,18 @@ interface NewsItem {
   ret_t10: number | null;
 }
 
+type SentimentFilter = 'all' | 'positive' | 'negative';
+
 interface Props {
   symbol: string;
   hoveredDate: string | null;
-  onFindSimilar?: (newsId: string) => void;
+  onFindSimilar?: (date: string) => void;
   highlightedNewsId?: string | null;
   isLocked?: boolean;
   onUnlock?: () => void;
-  highlightedCategoryIds?: string[];
+  activeCategoryIds?: string[] | null;
+  sentimentFilter: SentimentFilter;
+  onSentimentChange: (filter: SentimentFilter) => void;
 }
 
 function sortBySentiment(items: NewsItem[]): NewsItem[] {
@@ -48,7 +52,10 @@ function pct(v: number | null) {
   return <span style={{ color, fontWeight: 600 }}>{pctVal > 0 ? '+' : ''}{pctVal.toFixed(2)}%</span>;
 }
 
-export default function NewsPanel({ symbol, hoveredDate, onFindSimilar, highlightedNewsId, isLocked, onUnlock, highlightedCategoryIds }: Props) {
+export default function NewsPanel({
+  symbol, hoveredDate, onFindSimilar, highlightedNewsId,
+  isLocked, onUnlock, activeCategoryIds, sentimentFilter, onSentimentChange,
+}: Props) {
   const [news, setNews] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [displayDate, setDisplayDate] = useState<string | null>(null);
@@ -56,10 +63,9 @@ export default function NewsPanel({ symbol, hoveredDate, onFindSimilar, highligh
   const cacheRef = useRef<Map<string, NewsItem[]>>(new Map());
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Debounced fetch on hover
+  // Debounced fetch on hover/date change
   useEffect(() => {
     if (!symbol || !hoveredDate) return;
-    // If locked and date hasn't changed, skip refetch
     if (isLocked && displayDate === hoveredDate) return;
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -102,31 +108,32 @@ export default function NewsPanel({ symbol, hoveredDate, onFindSimilar, highligh
     }
   }, [highlightedNewsId, news]);
 
-  const categorySet = highlightedCategoryIds && highlightedCategoryIds.length > 0
-    ? new Set(highlightedCategoryIds)
-    : null;
+  // --- Filtering ---
+  // null = no category selected (show all), [] = selected but 0 articles, [...] = filter
+  const categoryFiltered =
+    activeCategoryIds === null || activeCategoryIds === undefined
+      ? news
+      : activeCategoryIds.length === 0
+      ? []
+      : news.filter((item) => new Set(activeCategoryIds).has(item.news_id));
 
-  // If category filter is active but NO articles on this date match, disable dimming
-  const hasAnyMatch = categorySet != null && news.some((item) => categorySet.has(item.news_id));
-  const effectiveCategorySet = (categorySet != null && !hasAnyMatch) ? null : categorySet;
+  const allCount = categoryFiltered.length;
+  const bullishCount = categoryFiltered.filter((item) => item.sentiment === 'positive').length;
+  const bearishCount = categoryFiltered.filter((item) => item.sentiment === 'negative').length;
 
-  if (!displayDate) {
-    return (
-      <div className="news-panel">
-        <div className="news-panel-header">
-          <h2>News</h2>
-        </div>
-        <div className="news-empty">Tap on a chart dot to see news</div>
-      </div>
-    );
+  let visibleNews = categoryFiltered;
+  if (sentimentFilter === 'positive') {
+    visibleNews = visibleNews.filter((item) => item.sentiment === 'positive');
+  } else if (sentimentFilter === 'negative') {
+    visibleNews = visibleNews.filter((item) => item.sentiment === 'negative');
   }
 
   return (
     <div className="news-panel">
       <div className="news-panel-header">
         <h2>News</h2>
-        <span className="news-date-badge">{displayDate}</span>
-        <span className="news-count">{news.length} articles</span>
+        {displayDate && <span className="news-date-badge">{displayDate}</span>}
+        {displayDate && <span className="news-count">{visibleNews.length} articles</span>}
         {isLocked && (
           <button className="lock-badge" onClick={onUnlock} title="Click to unlock">
             Locked
@@ -134,76 +141,108 @@ export default function NewsPanel({ symbol, hoveredDate, onFindSimilar, highligh
         )}
       </div>
 
-      {loading && news.length === 0 ? (
+      {/* Sentiment tabs — always visible */}
+      <div className="sentiment-sub-bar">
+        <button
+          className={`sentiment-sub-btn ${sentimentFilter === 'all' ? 'sentiment-sub-active' : ''}`}
+          onClick={() => onSentimentChange('all')}
+        >
+          All <span className="sentiment-sub-count">{allCount}</span>
+        </button>
+        <button
+          className={`sentiment-sub-btn sentiment-sub-up ${sentimentFilter === 'positive' ? 'sentiment-sub-active' : ''}`}
+          onClick={() => onSentimentChange('positive')}
+        >
+          ▲ Bullish <span className="sentiment-sub-count">{bullishCount}</span>
+        </button>
+        <button
+          className={`sentiment-sub-btn sentiment-sub-down ${sentimentFilter === 'negative' ? 'sentiment-sub-active' : ''}`}
+          onClick={() => onSentimentChange('negative')}
+        >
+          ▼ Bearish <span className="sentiment-sub-count">{bearishCount}</span>
+        </button>
+      </div>
+
+      {!displayDate ? (
+        <div className="news-empty">Loading latest news...</div>
+      ) : loading && news.length === 0 ? (
         <div className="news-empty">Loading...</div>
-      ) : news.length === 0 ? (
-        <div className="news-empty">No news for this date</div>
+      ) : visibleNews.length === 0 ? (
+        <div className="news-empty">No news for this filter</div>
       ) : (
         <div className="news-list" ref={listRef}>
-          {news.map((item) => {
-            const isDimmed = effectiveCategorySet != null && !effectiveCategorySet.has(item.news_id);
-            return (
-              <div
-                key={item.news_id}
-                data-news-id={item.news_id}
-                className={`news-card ${item.sentiment === 'positive' ? 'card-positive' : item.sentiment === 'negative' ? 'card-negative' : 'card-neutral'}${highlightedNewsId === item.news_id ? ' card-highlighted' : ''}${isDimmed ? ' card-dimmed' : ''}`}
-              >
-                <div className="news-card-top">
-                  <span className={`sentiment-dot ${item.sentiment || 'neutral'}`} />
-                  <a href={item.article_url} target="_blank" rel="noreferrer" className="news-title">
-                    {item.title}
-                  </a>
+          {visibleNews.map((item) => (
+            <div
+              key={item.news_id}
+              data-news-id={item.news_id}
+              className={`news-card ${
+                item.sentiment === 'positive'
+                  ? 'card-positive'
+                  : item.sentiment === 'negative'
+                  ? 'card-negative'
+                  : 'card-neutral'
+              }${highlightedNewsId === item.news_id ? ' card-highlighted' : ''}`}
+            >
+              <div className="news-card-top">
+                <span className={`sentiment-dot ${item.sentiment || 'neutral'}`} />
+                <a href={item.article_url} target="_blank" rel="noreferrer" className="news-title">
+                  {item.title}
+                </a>
+              </div>
+
+              {item.image_url && (
+                <div className="news-image-wrap">
+                  <img
+                    src={item.image_url}
+                    alt=""
+                    className="news-image"
+                    loading="lazy"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
                 </div>
+              )}
 
-                {item.image_url && (
-                  <div className="news-image-wrap">
-                    <img
-                      src={item.image_url}
-                      alt=""
-                      className="news-image"
-                      loading="lazy"
-                      onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                    />
-                  </div>
-                )}
+              {item.key_discussion && (
+                <p className="news-summary">{item.key_discussion}</p>
+              )}
 
-                {item.key_discussion && (
-                  <p className="news-summary">{item.key_discussion}</p>
-                )}
+              {(item.reason_growth || item.reason_decrease) && (
+                <div className="news-reasons">
+                  {item.reason_growth && (
+                    <div className="reason up">
+                      <span className="reason-icon">+</span> {item.reason_growth}
+                    </div>
+                  )}
+                  {item.reason_decrease && (
+                    <div className="reason down">
+                      <span className="reason-icon">-</span> {item.reason_decrease}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                {(item.reason_growth || item.reason_decrease) && (
-                  <div className="news-reasons">
-                    {item.reason_growth && (
-                      <div className="reason up">
-                        <span className="reason-icon">+</span> {item.reason_growth}
-                      </div>
-                    )}
-                    {item.reason_decrease && (
-                      <div className="reason down">
-                        <span className="reason-icon">-</span> {item.reason_decrease}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="news-card-footer">
-                  <span className="news-publisher">{item.publisher}</span>
-                  <div className="returns-chips">
-                    <span className="ret-chip">T+1 {pct(item.ret_t1)}</span>
-                    <span className="ret-chip">T+5 {pct(item.ret_t5)}</span>
-                    {onFindSimilar && (
-                      <button
-                        className="find-similar-btn"
-                        onClick={(e) => { e.stopPropagation(); onFindSimilar(item.news_id); }}
-                      >
-                        Find Similar
-                      </button>
-                    )}
-                  </div>
+              <div className="news-card-footer">
+                <span className="news-publisher">{item.publisher}</span>
+                <div className="returns-chips">
+                  <span className="ret-chip">T+1 {pct(item.ret_t1)}</span>
+                  <span className="ret-chip">T+5 {pct(item.ret_t5)}</span>
+                  {onFindSimilar && (
+                    <button
+                      className="find-similar-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFindSimilar(item.trade_date);
+                      }}
+                    >
+                      Find Similar
+                    </button>
+                  )}
                 </div>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       )}
     </div>

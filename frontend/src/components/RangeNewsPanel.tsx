@@ -137,7 +137,7 @@ export default function RangeNewsPanel({ symbol, startDate, endDate, priceChange
             className="range-news-ai-btn"
             onClick={() => onAskAI("What's driving the price movement?")}
           >
-            Ask PokieTicker
+            Ask WhyPRICE
           </button>
         </div>
       )}

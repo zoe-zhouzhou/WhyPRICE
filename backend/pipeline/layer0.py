@@ -25,6 +25,7 @@ def _check_article(
     description: str | None,
     tickers_json: str | None,
     symbol: str,
+    asset_type: str = "stock",
 ) -> Tuple[bool, str]:
     """Return (passed, reason). passed=True means article should proceed to Layer 1."""
     desc = (description or "").strip()
@@ -37,15 +38,22 @@ def _check_article(
     if len(desc) < 30:
         return False, "description_too_short"
 
-    # Rule 3: Market roundup — mentions >10 tickers and target not in title
-    tickers: list = []
-    if tickers_json:
-        try:
-            tickers = json.loads(tickers_json)
-        except (json.JSONDecodeError, TypeError):
-            pass
-    if len(tickers) > 10 and symbol.upper() not in (title or "").upper():
-        return False, "market_roundup"
+    if asset_type == "crypto":
+        # Rule 3 (crypto): Pure price ticker spam — very short content with no substance
+        # e.g. "Bitcoin price: $87,432 (+2.3%)" articles
+        if len(desc) < 80 and re.search(r"\$[\d,]+", desc):
+            return False, "price_ticker_spam"
+    else:
+        # Rule 3 (stock): Market roundup — mentions >10 tickers and target not in title
+        # (skipped for crypto: BTC news regularly mentions many crypto assets)
+        tickers: list = []
+        if tickers_json:
+            try:
+                tickers = json.loads(tickers_json)
+            except (json.JSONDecodeError, TypeError):
+                pass
+        if len(tickers) > 10 and symbol.upper() not in (title or "").upper():
+            return False, "market_roundup"
 
     # Rule 4: List articles
     t = (title or "").strip()
@@ -58,6 +66,13 @@ def _check_article(
 def run_layer0(symbol: str) -> dict:
     """Run Layer 0 on all news for a symbol. Returns stats."""
     conn = get_conn()
+
+    # Look up asset_type for this symbol
+    ticker_row = conn.execute(
+        "SELECT asset_type FROM tickers WHERE symbol = ?", (symbol,)
+    ).fetchone()
+    asset_type = ticker_row["asset_type"] if ticker_row else "stock"
+
     rows = conn.execute(
         """SELECT nr.id, nr.title, nr.description, nr.tickers_json
            FROM news_raw nr
@@ -73,7 +88,7 @@ def run_layer0(symbol: str) -> dict:
 
     for row in rows:
         passed, reason = _check_article(
-            row["title"], row["description"], row["tickers_json"], symbol
+            row["title"], row["description"], row["tickers_json"], symbol, asset_type
         )
         conn.execute(
             "INSERT OR IGNORE INTO layer0_results (news_id, symbol, passed, reason) VALUES (?, ?, ?, ?)",

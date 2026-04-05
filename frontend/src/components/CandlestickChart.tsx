@@ -84,12 +84,31 @@ interface PlacedParticle extends Particle {
   alpha: number;
 }
 
+interface LiveTicker {
+  price: number;
+  change_pct: number;
+}
+
 export default function CandlestickChart({ symbol, lockedNewsId, highlightedArticleIds, highlightColor, onHover, onRangeSelect, onArticleSelect, onDayClick }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
+  const [liveTicker, setLiveTicker] = useState<LiveTicker | null>(null);
+
+  // Poll live price every 60s
+  useEffect(() => {
+    if (!symbol) return;
+    function fetchPrice() {
+      axios.get<LiveTicker>(`/api/stocks/${symbol}/ticker`)
+        .then((res) => setLiveTicker(res.data))
+        .catch(() => {});
+    }
+    fetchPrice();
+    const id = setInterval(fetchPrice, 60_000);
+    return () => clearInterval(id);
+  }, [symbol]);
 
   // Refs for interaction state (avoid re-renders)
   const placedRef = useRef<PlacedParticle[]>([]);
@@ -268,7 +287,13 @@ export default function CandlestickChart({ symbol, lockedNewsId, highlightedArti
     // X Axis
     g.append('g')
       .attr('transform', `translate(0,${height})`)
-      .call(d3.axisBottom(x).ticks(8).tickFormat(d3.timeFormat('%b %y') as any))
+      .call(d3.axisBottom(x).ticks(8).tickFormat((d) => {
+        const date = d as Date;
+        const spanDays = (data[data.length - 1].date.getTime() - data[0].date.getTime()) / 86400000;
+        return spanDays <= 90
+          ? d3.timeFormat('%b %d')(date)   // < 3 months: "Mar 25"
+          : d3.timeFormat('%b \'%y')(date); // >= 3 months: "Mar '26"
+      }) as any)
       .selectAll('text')
       .style('font-size', '12px')
       .style('fill', '#555');
@@ -606,6 +631,19 @@ export default function CandlestickChart({ symbol, lockedNewsId, highlightedArti
   return (
     <div ref={containerRef} className="chart-container">
       {loading && <div className="chart-loading">Loading...</div>}
+
+      {/* Live price overlay — top left */}
+      {liveTicker && (
+        <div className="chart-live-price">
+          <span className="live-price-value">
+            ${liveTicker.price.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+          </span>
+          <span className={`live-price-change ${liveTicker.change_pct >= 0 ? 'up' : 'down'}`}>
+            {liveTicker.change_pct >= 0 ? '+' : ''}{liveTicker.change_pct.toFixed(2)}%
+          </span>
+        </div>
+      )}
+
       <svg ref={svgRef}></svg>
       <canvas
         ref={canvasRef}

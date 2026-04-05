@@ -66,7 +66,7 @@ export default function RangeQueryPopup({ range, chartRect, onAsk, onClose }: Pr
         </span>
       </div>
 
-      <div className="range-popup-label">Ask PokieTicker</div>
+      <div className="range-popup-label">Ask WhyPRICE</div>
 
       {PRESET_QUESTIONS.map((q) => (
         <button

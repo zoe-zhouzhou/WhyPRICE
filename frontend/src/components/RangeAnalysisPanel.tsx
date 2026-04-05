@@ -41,6 +41,7 @@ export default function RangeAnalysisPanel({ symbol, startDate, endDate, questio
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    let alive = true;
 
     setLoading(true);
     setError(null);
@@ -53,6 +54,7 @@ export default function RangeAnalysisPanel({ symbol, startDate, endDate, questio
         { signal: controller.signal }
       )
       .then((res) => {
+        if (!alive) return;
         if (res.data.error) {
           setError(res.data.error);
         } else {
@@ -60,13 +62,17 @@ export default function RangeAnalysisPanel({ symbol, startDate, endDate, questio
         }
       })
       .catch((err) => {
-        if (!axios.isCancel(err)) {
-          setError('Analysis failed');
-        }
+        if (!alive || axios.isCancel(err)) return;
+        setError('Analysis failed');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
 
-    return () => controller.abort();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
   }, [symbol, startDate, endDate, question]);
 
   const changePct = data?.price_change_pct ?? 0;

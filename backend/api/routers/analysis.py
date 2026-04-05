@@ -187,3 +187,11 @@ def range_analysis_local(req: RangeAnalysisRequest):
 def similar_news(req: SimilarRequest):
     """Find historically similar news articles across all tickers."""
     return find_similar(req.news_id, req.symbol.upper(), req.top_k or 20)
+
+
+@router.get("/forward/{symbol}")
+def get_forward_analysis(symbol: str, force: bool = False):
+    """Layer 3: AI forward event analysis with 24h cache.
+    Pass ?force=true to bypass cache and regenerate."""
+    from backend.pipeline.layer3 import run_layer3
+    return run_layer3(symbol.upper(), force=force)

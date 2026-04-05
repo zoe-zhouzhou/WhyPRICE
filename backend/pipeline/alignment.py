@@ -11,8 +11,18 @@ from backend.database import get_conn
 
 
 def align_news_for_symbol(symbol: str) -> dict:
-    """Align all unaligned news for a symbol to trading days with forward returns."""
+    """Align all unaligned news for a symbol to trading days with forward returns.
+
+    For crypto assets (BTC): aligns to calendar days (trades 24/7, no weekend skip).
+    For stock assets: aligns to next available trading day (skips weekends/holidays).
+    """
     conn = get_conn()
+
+    # Look up asset_type
+    ticker_row = conn.execute(
+        "SELECT asset_type FROM tickers WHERE symbol = ?", (symbol,)
+    ).fetchone()
+    asset_type = ticker_row["asset_type"] if ticker_row else "stock"
 
     # Load OHLC dates and closes
     ohlc_rows = conn.execute(
@@ -48,7 +58,11 @@ def align_news_for_symbol(symbol: str) -> dict:
         d0 = _to_iso_date(pu)
         if not d0:
             continue
-        trade_date = _shift_to_trade_day(d0, idx)
+        if asset_type == "crypto":
+            # BTC trades 24/7: align directly to calendar day, no forward shift
+            trade_date = d0 if d0 in idx else _shift_to_trade_day(d0, idx)
+        else:
+            trade_date = _shift_to_trade_day(d0, idx)
         if not trade_date:
             continue
 

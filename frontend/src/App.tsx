@@ -3,12 +3,14 @@ import axios from 'axios';
 import StockSelector from './components/StockSelector';
 import CandlestickChart from './components/CandlestickChart';
 import NewsPanel from './components/NewsPanel';
+
+type SentimentFilter = 'all' | 'positive' | 'negative';
 import NewsCategoryPanel from './components/NewsCategoryPanel';
 import RangeAnalysisPanel from './components/RangeAnalysisPanel';
 import RangeQueryPopup from './components/RangeQueryPopup';
 import RangeNewsPanel from './components/RangeNewsPanel';
 import SimilarDaysPanel from './components/SimilarDaysPanel';
-import PredictionPanel from './components/PredictionPanel';
+import ForwardAnalysisPanel from './components/ForwardAnalysisPanel';
 import './App.css';
 
 interface RangeSelection {
@@ -24,10 +26,16 @@ interface ArticleSelection {
   date: string;
 }
 
+interface ActiveTicker {
+  symbol: string;
+  asset_type?: string;
+}
+
 function App() {
-  const [activeTickers, setActiveTickers] = useState<string[]>([]);
+  const [activeTickers, setActiveTickers] = useState<ActiveTicker[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState('');
-  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+
+  const [selectedDate, setSelectedDate] = useState<string | null>(null); // NewsPanel
   const [hoveredOhlc, setHoveredOhlc] = useState<{
     date: string;
     open: number;
@@ -46,27 +54,45 @@ function App() {
 
   // News category filter
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  const [activeCategoryIds, setActiveCategoryIds] = useState<string[]>([]);
+  const [activeCategoryIds, setActiveCategoryIds] = useState<string[] | null>(null);
   const [activeCategoryColor, setActiveCategoryColor] = useState<string | null>(null);
+
+  // Sentiment filter (All / Bullish / Bearish)
+  const [sentimentFilter, setSentimentFilter] = useState<SentimentFilter>('all');
 
   // Chart area ref for popup positioning
   const chartAreaRef = useRef<HTMLDivElement>(null);
   const [chartRect, setChartRect] = useState<DOMRect | undefined>(undefined);
 
+  // Load tickers on mount
   useEffect(() => {
     axios
       .get('/api/stocks')
       .then((res) => {
-        const tickers = res.data
+        const tickers: ActiveTicker[] = res.data
           .filter((t: any) => t.last_ohlc_fetch)
-          .map((t: any) => t.symbol);
+          .map((t: any) => ({ symbol: t.symbol, asset_type: t.asset_type }));
         setActiveTickers(tickers);
         if (tickers.length > 0 && !selectedSymbol) {
-          setSelectedSymbol(tickers[0]);
+          setSelectedSymbol(tickers[0].symbol);
         }
       })
       .catch(console.error);
   }, []);
+
+  // Auto-select latest news date when symbol changes
+  useEffect(() => {
+    if (!selectedSymbol) return;
+    axios
+      .get(`/api/news/${selectedSymbol}/timeline`)
+      .then((res) => {
+        if (res.data.length > 0) {
+          const latest = res.data[res.data.length - 1];
+          setSelectedDate(latest.trade_date);
+        }
+      })
+      .catch(() => {});
+  }, [selectedSymbol]);
 
   // Update chartRect when range is selected (for popup positioning)
   useEffect(() => {
@@ -76,14 +102,14 @@ function App() {
   }, [selectedRange]);
 
   const handleHover = useCallback(
-    (date: string | null, ohlc?: { date: string; open: number; high: number; low: number; close: number; change: number }) => {
-      // Don't update hovered date when locked
-      if (!lockedArticle) {
-        setHoveredDate(date);
-      }
+    (
+      _date: string | null,
+      ohlc?: { date: string; open: number; high: number; low: number; close: number; change: number }
+    ) => {
+      // Hover only updates the OHLC header display, not the news panel
       setHoveredOhlc(ohlc || null);
     },
-    [lockedArticle]
+    []
   );
 
   const handleRangeSelect = useCallback((range: RangeSelection | null) => {
@@ -98,7 +124,6 @@ function App() {
 
   const handleArticleSelect = useCallback((article: ArticleSelection | null) => {
     if (article === null) {
-      // Unlock
       setLockedArticle(null);
       setSelectedArticle(null);
       return;
@@ -106,21 +131,29 @@ function App() {
     // Toggle: click same dot → unlock, different dot → lock new
     setLockedArticle((prev) => {
       if (prev && prev.newsId === article.newsId) {
-        // Unlock
         setSelectedArticle(null);
         return null;
       }
-      // Lock new
       setSelectedArticle(article);
       setSelectedRange(null);
       setRangeQuestion(null);
       setSelectedDay(null);
-      setHoveredDate(article.date);
+      setSelectedDate(article.date); // click on dot → update news panel
       return article;
     });
   }, []);
 
+  // Chart background click: show news for that date (not SimilarDaysPanel)
   const handleDayClick = useCallback((date: string) => {
+    setSelectedDate(date); // click → update news panel
+    setLockedArticle(null);
+    setSelectedArticle(null);
+    setSelectedRange(null);
+    setRangeQuestion(null);
+  }, []);
+
+  // "Find Similar" button in news cards: open SimilarDaysPanel
+  const handleFindSimilar = useCallback((date: string) => {
     setSelectedDay(date);
     setSelectedRange(null);
     setRangeQuestion(null);
@@ -132,15 +165,20 @@ function App() {
     setRangeQuestion(question);
   }, []);
 
-  const handleCategoryChange = useCallback((category: string | null, articleIds: string[], color?: string) => {
-    setActiveCategory(category);
-    setActiveCategoryIds(articleIds);
-    setActiveCategoryColor(color ?? null);
-  }, []);
+  const handleCategoryChange = useCallback(
+    (category: string | null, articleIds: string[], color?: string) => {
+      setActiveCategory(category);
+      // null = no category selected; [] = selected but 0 articles; [...] = active filter
+      setActiveCategoryIds(category === null ? null : articleIds);
+      setActiveCategoryColor(color ?? null);
+      setSentimentFilter('all');
+    },
+    []
+  );
 
   function handleSelectSymbol(symbol: string) {
     setSelectedSymbol(symbol);
-    setHoveredDate(null);
+    setSelectedDate(null);
     setHoveredOhlc(null);
     setSelectedRange(null);
     setRangeQuestion(null);
@@ -148,22 +186,31 @@ function App() {
     setSelectedArticle(null);
     setLockedArticle(null);
     setActiveCategory(null);
-    setActiveCategoryIds([]);
+    setActiveCategoryIds(null);
     setActiveCategoryColor(null);
+    setSentimentFilter('all');
   }
 
-  function handleAddTicker(symbol: string) {
-    if (!activeTickers.includes(symbol)) {
-      setActiveTickers((prev) => [...prev, symbol]);
-      axios.post('/api/stocks', { symbol }).catch(console.error);
+  function handleAddTicker(ticker: ActiveTicker) {
+    if (!activeTickers.some((t) => t.symbol === ticker.symbol)) {
+      setActiveTickers((prev) => [...prev, ticker]);
+      axios.post('/api/stocks', { symbol: ticker.symbol }).catch(console.error);
     }
   }
 
-  // Effective date for NewsPanel: locked takes priority
-  const effectiveDate = lockedArticle?.date ?? hoveredDate;
+  // Effective date for NewsPanel: locked article takes priority over click-selected date
+  const effectiveDate = lockedArticle?.date ?? selectedDate;
   const isLocked = lockedArticle !== null;
 
-  // Right panel priority: rangeQuestion > rangeNews > selectedDay > default NewsPanel
+  // Reset category filter whenever effective date changes
+  useEffect(() => {
+    setActiveCategory(null);
+    setActiveCategoryIds(null);
+    setActiveCategoryColor(null);
+    setSentimentFilter('all');
+  }, [effectiveDate]);
+
+  // Right panel priority: rangeQuestion > rangeNews > selectedDay (Find Similar) > default NewsPanel
   function renderRightPanel() {
     if (selectedRange && rangeQuestion) {
       return (
@@ -201,22 +248,20 @@ function App() {
       );
     }
     return (
-      <>
-        <NewsPanel
-          symbol={selectedSymbol}
-          hoveredDate={effectiveDate}
-          onFindSimilar={(_newsId: string) => {
-            if (effectiveDate) handleDayClick(effectiveDate);
-          }}
-          highlightedNewsId={selectedArticle?.newsId || null}
-          isLocked={isLocked}
-          onUnlock={() => {
-            setLockedArticle(null);
-            setSelectedArticle(null);
-          }}
-          highlightedCategoryIds={activeCategoryIds.length > 0 ? activeCategoryIds : undefined}
-        />
-      </>
+      <NewsPanel
+        symbol={selectedSymbol}
+        hoveredDate={effectiveDate}
+        onFindSimilar={handleFindSimilar}
+        highlightedNewsId={selectedArticle?.newsId || null}
+        isLocked={isLocked}
+        onUnlock={() => {
+          setLockedArticle(null);
+          setSelectedArticle(null);
+        }}
+        activeCategoryIds={activeCategoryIds}
+        sentimentFilter={sentimentFilter}
+        onSentimentChange={setSentimentFilter}
+      />
     );
   }
 
@@ -224,7 +269,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <div className="header-left">
-          <h1>PokieTicker</h1>
+          <h1>WhyPRICE</h1>
         </div>
         <StockSelector
           activeTickers={activeTickers}
@@ -255,12 +300,14 @@ function App() {
           </div>
         ) : null}
         <div className="header-right">
-          <a href="https://mitrui.com" target="_blank" rel="noopener noreferrer" className="header-link">
-            mitrui.com
-          </a>
-          <a href="https://github.com/owengetinfo-design/PokieTicker" target="_blank" rel="noopener noreferrer" className="header-link header-github">
+          <a
+            href="https://github.com/zhouyun-zoe/WhyPRICE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="header-link header-github"
+          >
             <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
             </svg>
             <span className="github-text">GitHub</span>
           </a>
@@ -274,7 +321,7 @@ function App() {
               <CandlestickChart
                 symbol={selectedSymbol}
                 lockedNewsId={lockedArticle?.newsId ?? null}
-                highlightedArticleIds={activeCategoryIds.length > 0 ? activeCategoryIds : null}
+                highlightedArticleIds={activeCategoryIds && activeCategoryIds.length > 0 ? activeCategoryIds : null}
                 highlightColor={activeCategoryColor}
                 onHover={handleHover}
                 onRangeSelect={handleRangeSelect}
@@ -296,13 +343,14 @@ function App() {
         </div>
         {selectedSymbol && (
           <div className="prediction-area">
-            <PredictionPanel symbol={selectedSymbol} />
+            <ForwardAnalysisPanel symbol={selectedSymbol} />
           </div>
         )}
         <div className="news-area">
           {selectedSymbol && (
             <NewsCategoryPanel
               symbol={selectedSymbol}
+              date={effectiveDate}
               activeCategory={activeCategory}
               onCategoryChange={handleCategoryChange}
             />

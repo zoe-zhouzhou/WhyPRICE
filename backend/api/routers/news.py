@@ -129,58 +129,115 @@ def get_news_particles(symbol: str):
 
 
 @router.get("/{symbol}/categories")
-def get_news_categories(symbol: str):
-    """Categorize ALL news for a symbol by topic using keyword matching."""
+def get_news_categories(symbol: str, date: str | None = None):
+    """Categorize news for a symbol by topic using keyword matching.
+    If `date` is provided, only include articles aligned to that trade_date."""
     conn = get_conn()
     symbol = symbol.upper()
 
-    rows = conn.execute(
-        """SELECT na.news_id,
-                  nr.title,
-                  l1.key_discussion,
-                  l1.reason_growth,
-                  l1.reason_decrease,
-                  l1.sentiment
-           FROM news_aligned na
-           JOIN news_raw nr ON na.news_id = nr.id
-           LEFT JOIN layer1_results l1 ON na.news_id = l1.news_id AND l1.symbol = ?
-           WHERE na.symbol = ?
-           ORDER BY na.trade_date DESC""",
-        (symbol, symbol),
-    ).fetchall()
+    if date:
+        rows = conn.execute(
+            """SELECT na.news_id,
+                      nr.title,
+                      l1.key_discussion,
+                      l1.reason_growth,
+                      l1.reason_decrease,
+                      l1.sentiment
+               FROM news_aligned na
+               JOIN news_raw nr ON na.news_id = nr.id
+               LEFT JOIN layer1_results l1 ON na.news_id = l1.news_id AND l1.symbol = ?
+               WHERE na.symbol = ? AND na.trade_date = ?
+               ORDER BY na.trade_date DESC""",
+            (symbol, symbol, date),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT na.news_id,
+                      nr.title,
+                      l1.key_discussion,
+                      l1.reason_growth,
+                      l1.reason_decrease,
+                      l1.sentiment
+               FROM news_aligned na
+               JOIN news_raw nr ON na.news_id = nr.id
+               LEFT JOIN layer1_results l1 ON na.news_id = l1.news_id AND l1.symbol = ?
+               WHERE na.symbol = ?
+               ORDER BY na.trade_date DESC""",
+            (symbol, symbol),
+        ).fetchall()
+    # Use asset_type-aware categories
+    ticker_row = conn.execute(
+        "SELECT asset_type FROM tickers WHERE symbol = ?", (symbol,)
+    ).fetchone()
+    asset_type = ticker_row["asset_type"] if ticker_row else "stock"
+
     conn.close()
 
-    CATEGORY_KEYWORDS = {
-        "market": [
-            "market", "stock", "rally", "sell-off", "selloff", "trading",
-            "wall street", "s&p", "nasdaq", "dow", "index", "bull", "bear",
-            "correction", "volatility",
-        ],
-        "policy": [
-            "regulation", "fed", "federal reserve", "tariff", "sanction",
-            "interest rate", "policy", "government", "congress", "sec",
-            "trade war", "ban", "legislation", "tax",
-        ],
-        "earnings": [
-            "earnings", "revenue", "profit", "quarter", "eps", "guidance",
-            "forecast", "income", "sales", "beat", "miss", "outlook",
-            "financial results",
-        ],
-        "product_tech": [
-            "product", "ai", "chip", "cloud", "launch", "patent",
-            "technology", "innovation", "release", "platform", "model",
-            "software", "hardware", "gpu", "autonomous",
-        ],
-        "competition": [
-            "competitor", "rival", "market share", "overtake", "compete",
-            "competition", "vs", "versus", "battle", "challenge",
-        ],
-        "management": [
-            "ceo", "executive", "resign", "layoff", "restructure",
-            "management", "leadership", "appoint", "hire", "board",
-            "chairman",
-        ],
-    }
+    if asset_type == "crypto":
+        CATEGORY_KEYWORDS = {
+            "regulation": [
+                "regulation", "regulatory", "sec", "cftc", "government", "ban",
+                "legal", "law", "compliance", "license", "etf", "approval",
+                "congress", "legislation", "policy",
+            ],
+            "institutional": [
+                "blackrock", "grayscale", "microstrategy", "fidelity", "ark",
+                "institutional", "etf inflow", "etf outflow", "fund", "whale",
+                "saylor", "coinbase", "custody", "treasury", "reserve",
+            ],
+            "macro": [
+                "inflation", "interest rate", "federal reserve", "fed", "bond",
+                "yield", "dollar", "recession", "gdp", "cpi", "war", "geopolit",
+                "oil", "gold", "risk-off", "macro",
+            ],
+            "onchain": [
+                "on-chain", "onchain", "hash rate", "hashrate", "mining", "miner",
+                "halving", "lightning", "mempool", "wallet", "address", "transaction",
+                "blockchain", "network", "protocol", "defi", "layer 2",
+            ],
+            "exchange": [
+                "coinbase", "binance", "kraken", "bybit", "okx", "exchange",
+                "listing", "delisting", "hack", "exploit", "bankruptcy", "ftx",
+                "trading volume", "liquidation", "futures", "derivatives",
+            ],
+            "sentiment": [
+                "fear", "greed", "sentiment", "rally", "dump", "crash", "surge",
+                "all-time high", "ath", "correction", "bear market", "bull market",
+                "short", "long", "leverage", "funding rate", "open interest",
+            ],
+        }
+    else:
+        CATEGORY_KEYWORDS = {
+            "market": [
+                "market", "stock", "rally", "sell-off", "selloff", "trading",
+                "wall street", "s&p", "nasdaq", "dow", "index", "bull", "bear",
+                "correction", "volatility",
+            ],
+            "policy": [
+                "regulation", "fed", "federal reserve", "tariff", "sanction",
+                "interest rate", "policy", "government", "congress", "sec",
+                "trade war", "ban", "legislation", "tax",
+            ],
+            "earnings": [
+                "earnings", "revenue", "profit", "quarter", "eps", "guidance",
+                "forecast", "income", "sales", "beat", "miss", "outlook",
+                "financial results",
+            ],
+            "product_tech": [
+                "product", "ai", "chip", "cloud", "launch", "patent",
+                "technology", "innovation", "release", "platform", "model",
+                "software", "hardware", "gpu", "autonomous",
+            ],
+            "competition": [
+                "competitor", "rival", "market share", "overtake", "compete",
+                "competition", "vs", "versus", "battle", "challenge",
+            ],
+            "management": [
+                "ceo", "executive", "resign", "layoff", "restructure",
+                "management", "leadership", "appoint", "hire", "board",
+                "chairman",
+            ],
+        }
 
     categories = {}
     for cat, keywords in CATEGORY_KEYWORDS.items():
