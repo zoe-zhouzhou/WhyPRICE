@@ -301,7 +301,7 @@ function App() {
         ) : null}
         <div className="header-right">
           <a
-            href="https://github.com/zhouyun-zoe/WhyPRICE"
+            href="https://github.com/zoe-zhouzhou/WhyPRICE"
             target="_blank"
             rel="noopener noreferrer"
             className="header-link header-github"

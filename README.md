@@ -1,12 +1,12 @@
 # WhyPRICE — Understand the "Why" Behind Every Price Move
 
-**🔗 GitHub: [github.com/zhouyun-zoe/WhyPRICE](https://github.com/zhouyun-zoe/WhyPRICE)**
+**🔗 GitHub: [github.com/zoe-zhouzhou/WhyPRICE](https://github.com/zoe-zhouzhou/WhyPRICE)**
 
 Since I wanted to understand the stories behind candlestick charts, I built this app.
 
 As a stock market beginner, the news was too fragmented and I was wasting a lot of time, never understanding why prices went up or down. I built WhyPRICE to develop **event-driven thinking** — to understand the "why" behind every price move.
 
-[![Watch Demo](docs/demo.gif)](https://github.com/zhouyun-zoe/WhyPRICE)
+[![Watch Demo](docs/demo.gif)](https://github.com/zoe-zhouzhou/WhyPRICE)
 
 ## What It Does
 
@@ -63,7 +63,7 @@ Frontend (React + Vite + D3.js)          Backend (FastAPI + SQLite)
 ## Quick Start
 
 ```bash
-git clone https://github.com/zhouyun-zoe/WhyPRICE.git
+git clone https://github.com/zoe-zhouzhou/WhyPRICE.git
 cd WhyPRICE
 
 # Unpack the pre-built database
