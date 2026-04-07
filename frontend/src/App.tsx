@@ -32,8 +32,10 @@ interface ActiveTicker {
 }
 
 function App() {
-  const [activeTickers, setActiveTickers] = useState<ActiveTicker[]>([]);
-  const [selectedSymbol, setSelectedSymbol] = useState('');
+  const [activeTickers, setActiveTickers] = useState<ActiveTicker[]>([
+    { symbol: 'BTC', asset_type: 'crypto' },
+  ]);
+  const [selectedSymbol, setSelectedSymbol] = useState('BTC');
 
   const [selectedDate, setSelectedDate] = useState<string | null>(null); // NewsPanel
   const [hoveredOhlc, setHoveredOhlc] = useState<{
@@ -63,22 +65,6 @@ function App() {
   // Chart area ref for popup positioning
   const chartAreaRef = useRef<HTMLDivElement>(null);
   const [chartRect, setChartRect] = useState<DOMRect | undefined>(undefined);
-
-  // Load tickers on mount
-  useEffect(() => {
-    axios
-      .get('/api/stocks')
-      .then((res) => {
-        const tickers: ActiveTicker[] = res.data
-          .filter((t: any) => t.last_ohlc_fetch)
-          .map((t: any) => ({ symbol: t.symbol, asset_type: t.asset_type }));
-        setActiveTickers(tickers);
-        if (tickers.length > 0 && !selectedSymbol) {
-          setSelectedSymbol(tickers[0].symbol);
-        }
-      })
-      .catch(console.error);
-  }, []);
 
   // Auto-select latest news date when symbol changes
   useEffect(() => {
@@ -194,7 +180,6 @@ function App() {
   function handleAddTicker(ticker: ActiveTicker) {
     if (!activeTickers.some((t) => t.symbol === ticker.symbol)) {
       setActiveTickers((prev) => [...prev, ticker]);
-      axios.post('/api/stocks', { symbol: ticker.symbol }).catch(console.error);
     }
   }
 
